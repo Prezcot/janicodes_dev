@@ -1,6 +1,6 @@
 import { castRay, groundAt, pushOut, rayCylinder, raySphere } from "./collide";
 import { STEP, TUNING as T } from "./tuning";
-import type { GameEvent, GameMap, JoinResult, Match, Player, PlayerInput, PrivateState, SavedRoom, Snapshot, Vec3 } from "./types";
+import type { GameEvent, GameMap, JoinResult, Match, Player, PlayerInput, PlayerView, PrivateState, SavedRoom, Snapshot, Vec3 } from "./types";
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 // The half step of gravity makes the fixed-step jump peak at jumpHeight.
@@ -236,6 +236,7 @@ export function reconcile(match: Match, id: string, state: PrivateState, pending
 export function mirror(match: Match, snap: Snapshot, selfId: string): void {
   const seen = new Set([selfId]);
   for (const v of snap.players) {
+    if (v.left) continue;
     seen.add(v.id);
     if (v.id === selfId) continue;
     let p = match.players.get(v.id);
@@ -260,13 +261,19 @@ export function restore(match: Match, saved: SavedRoom): void {
   }
 }
 
-export function snapshot(match: Match): Snapshot {
+export function snapshot(match: Match, activeOnly = false): Snapshot {
+  const players: PlayerView[] = [];
+  for (const p of match.players.values()) {
+    if (!activeOnly || !p.left) players.push(playerView(match, p));
+  }
+  return { time: match.time, endsAt: match.endsAt, ended: match.ended, players };
+}
+
+export function playerView(match: Match, p: Player): PlayerView {
   return {
-    time: match.time, endsAt: match.endsAt, ended: match.ended,
-    players: [...match.players.values()].map((p) => ({
-      id: p.id, name: p.name, colour: p.colour, skin: p.skin, pos: [...p.pos], vel: [...p.vel], yaw: p.yaw, pitch: p.pitch, crouched: p.crouched, onGround: p.onGround,
-      alive: p.alive, health: p.health, ammo: p.ammo, kills: p.kills, deaths: p.deaths, left: p.left,
-      reloading: p.reloadUntil > 0, protected: match.time < p.protectedUntil,
-    })),
+    id: p.id, name: p.name, colour: p.colour, skin: p.skin, pos: [...p.pos], vel: [...p.vel],
+    yaw: p.yaw, pitch: p.pitch, crouched: p.crouched, onGround: p.onGround,
+    alive: p.alive, health: p.health, ammo: p.ammo, kills: p.kills, deaths: p.deaths, left: p.left,
+    reloading: p.reloadUntil > 0, protected: match.time < p.protectedUntil,
   };
 }

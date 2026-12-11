@@ -42,7 +42,7 @@ function Settings({ options, onChange }: { options: Options; onChange: (next: Op
   </>;
 }
 
-export default function Game() {
+export default function Game({ minimized }: { minimized: boolean }) {
   const [play, setPlay] = useState<Play | null>(null);
   const [notice, setNotice] = useState("");
   const [options, setOptions] = useState(loadOptions);
@@ -50,11 +50,17 @@ export default function Game() {
   return <div className="fps-root" tabIndex={0} onKeyDown={e => { if (e.key === "Escape") e.nativeEvent.stopImmediatePropagation(); }}>
     {play
       ? <Arena key={play.code} play={play} options={options} onOptions={setOptions} onExit={reason => { setNotice(WHY[reason]); setPlay(null); }} />
-      : <Lobby notice={notice} options={options} onOptions={setOptions} onPlay={next => { setNotice(""); setPlay(next); }} />}
+      : <Lobby minimized={minimized} notice={notice} options={options} onOptions={setOptions} onPlay={next => { setNotice(""); setPlay(next); }} />}
   </div>;
 }
 
-function Lobby({ notice, options, onOptions, onPlay }: { notice: string; options: Options; onOptions: (next: Options) => void; onPlay: (play: Play) => void }) {
+function Lobby({ minimized, notice, options, onOptions, onPlay }: {
+  minimized: boolean;
+  notice: string;
+  options: Options;
+  onOptions: (next: Options) => void;
+  onPlay: (play: Play) => void;
+}) {
   const [name, setName] = useState(() => load("name"));
   const [colour, setColour] = useState(() => Math.min(7, Math.max(0, Number(load("colour")) || 0)));
   const [skin, setSkin] = useState(() => (theme.skins[Number(load("skin"))] ? Number(load("skin")) : 0));
@@ -66,7 +72,7 @@ function Lobby({ notice, options, onOptions, onPlay }: { notice: string; options
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!SERVER) return;
+    if (!SERVER || minimized || picking) return;
     let active = true;
     // A hidden tab does not ask for the room list. It asks again as soon as it shows.
     const refresh = () => {
@@ -78,7 +84,7 @@ function Lobby({ notice, options, onOptions, onPlay }: { notice: string; options
     const timer = setInterval(refresh, 3000);
     document.addEventListener("visibilitychange", refresh);
     return () => { active = false; clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, []);
+  }, [minimized, picking]);
 
   const enter = (code: string) => {
     const chosen = name.trim().slice(0, TUNING.nameLength) || randomName();
@@ -95,7 +101,9 @@ function Lobby({ notice, options, onOptions, onPlay }: { notice: string; options
   };
 
   const taken = rooms?.some(room => room.colours.includes(colour)) ?? false;
-  if (picking) return <PistolMenu colour={colour} skin={skin} onPick={next => { setSkin(next); store("skin", String(next)); }} onDone={() => { back.current = true; setPicking(false); }} />;
+  if (picking) return <PistolMenu minimized={minimized} colour={colour} skin={skin}
+    onPick={next => { setSkin(next); store("skin", String(next)); }}
+    onDone={() => { back.current = true; setPicking(false); }} />;
   return <div className="fps-lobby">
     <header>
       <h2>Paper Arena</h2>
@@ -106,7 +114,7 @@ function Lobby({ notice, options, onOptions, onPlay }: { notice: string; options
       <section className="fps-sheet fps-player">
         <h3>Your player</h3>
         <div className="fps-you">
-          <FigurePreview colour={colour} skin={skin} />
+          <FigurePreview minimized={minimized} colour={colour} skin={skin} />
           <button className="btn" ref={node => { if (node && back.current) { back.current = false; node.focus(); } }} onClick={() => setPicking(true)}>Change pistol</button>
         </div>
         <div className="fps-fields">

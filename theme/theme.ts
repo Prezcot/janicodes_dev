@@ -39,15 +39,38 @@ export const theme = {
   },
   /** The 3D game. */
   game: {
-    sky: "#d2ebe8",
-    floor: "#e3eee8",
+    sky: "#a3dedf",
+    sun: "#ffe3a4",
+    cloud: "#f6fcf0",
+    cloudFold: "#e1f4eb",
+    snow: "#f9fbec",
+    mountains: [
+      { shade: "#9bd1d2", light: "#cae7df" },
+      { shade: "#87c5c7", light: "#b0deda" },
+      { shade: "#74b8bb", light: "#9cd3d0" },
+    ],
+    plane: { wing: "#eb714b", fold: "#95391e", underside: "#bd492a", tip: "#ff9871" },
+    paper: "#fffbea",
+    print: "#18525b",
+    floor: "#e2eee1",
+    shadow: "#245069",
     wall: "#f9f6ea",
-    deck: "#ecdab2",
-    boundary: "#f0efe1", // the walls around the map
-    low: "#a6d4cf",
-    crate: "#f4a58c",
-    gridLine: "#125e6b", // drawn semi-transparent on floors, walls, and low walls
-    crateLine: "rgba(120,40,20,0.7)",
+    boundary: "#fff5db",
+    trim: "#315e61",
+    stripe: "#f4bf78",
+    low: "#86cfc6",
+    cap: "#c8eee1",
+    rail: "#2c7476",
+    deck: "#f2d8a6",
+    ramp: "#f0ce94",
+    rim: "#eab878",
+    deckInk: "#8c461e",
+    crate: "#ff9970",
+    crateLine: "#aa432d",
+    tape: "#f8d399",
+    visor: "#102637",
+    collar: "#fff4c9",
+    fold: "#113042",
     edge: "#0f3a44", // the outline of every shape
     hole: "#0a2026", // the centre of a bullet hole
     flash: "#f0704a", // the muzzle flash

@@ -92,15 +92,45 @@ const gripBase = (s: Skin): Draw => (g) => {
   g.strokeStyle = s.line; g.lineWidth = 2.4; g.strokeRect(6, 6, 33, 53);
 };
 
-const plain = (s: Skin, f: Finish) => Array<THREE.Material>(6).fill(new THREE.MeshLambertMaterial({ color: s.base, transparent: f.transparent }));
+const plain = (s: Skin, f: Finish) => Array<THREE.MeshLambertMaterial>(6).fill(new THREE.MeshLambertMaterial({ color: s.base, transparent: f.transparent }));
 
 /** Materials for the slide, in the face order of a three.js box: +x, -x, +y, -y, +z, -z. */
-export function slideFaces(s: Skin, f: Finish): THREE.Material[] {
+export function slideFaces(s: Skin, f: Finish): THREE.MeshLambertMaterial[] {
   if (s.plain) return plain(s, f);
   return [face(260, 75, slideSide(s, true), f), face(260, 75, slideSide(s, false), f, true), face(50, 260, slideTop(s), f), face(50, 260, fill(s.panel, 50, 260), f), face(50, 75, slideEnd(s, false), f), face(50, 75, slideEnd(s, true), f)];
 }
 /** Materials for the grip, in the same face order. */
 export function gripFaces(s: Skin, f: Finish): THREE.Material[] {
   if (s.plain) return plain(s, f);
-  return [face(65, 130, gripSide(s), f), face(65, 130, gripSide(s), f, true), face(45, 65, fill(s.panel, 45, 65), f), face(45, 65, gripBase(s), f), face(45, 130, gripStrap(s), f), face(45, 130, gripStrap(s), f)];
+  const strap = face(45, 130, gripStrap(s), f);
+  return [
+    face(65, 130, gripSide(s), f), face(65, 130, gripSide(s), f, true),
+    face(45, 65, fill(s.panel, 45, 65), f), face(45, 65, gripBase(s), f), strap, strap,
+  ];
+}
+
+/** Each match shares the printed textures. Each figure keeps its own opacity. */
+export class FigureSkins {
+  private readonly prints = new Map<string, { maps: THREE.Texture[]; users: number }>();
+
+  acquire(look: Skin) {
+    const key = look.name + look.base;
+    const finish = { detail: 2, transparent: true };
+    const existing = this.prints.get(key);
+    const faces = existing
+      ? existing.maps.map(map => new THREE.MeshLambertMaterial({ map, transparent: true }))
+      : slideFaces(look, finish);
+    if (existing) existing.users++;
+    else if (!look.plain) this.prints.set(key, { maps: faces.map(face => face.map!), users: 1 });
+    return {
+      faces,
+      release: () => {
+        const entry = this.prints.get(key);
+        if (!entry) return;
+        // Only the last figure disposes the textures when its scene objects are discarded.
+        if (--entry.users === 0) this.prints.delete(key);
+        else for (const face of faces) face.map = null;
+      },
+    };
+  }
 }

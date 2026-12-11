@@ -29,6 +29,8 @@ export const TUNING = {
   idleSeconds: 2 * 60,
   reconnectGrace: 20,
   nameLength: 16,
+  maxMarks: 64,
+  markSeconds: 20,
   skins: 7, // pistol looks a player can choose from
 };
 

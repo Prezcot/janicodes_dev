@@ -4,7 +4,10 @@ import type { GameEvent, GameMap, PlayerInput, PlayerView, Snapshot, Vec3 } from
 import type { MatchConnection } from "../net/connection";
 import { createAudio } from "./audio";
 import { theme } from "../../theme/theme";
-import { buildFigure, buildViewModel, buildWorld, bulletHoleTexture } from "./world";
+import { buildFigure, buildViewModel, bulletHoleTexture, discard } from "./world";
+import { FigureSkins } from "./skins";
+import { createMarks } from "./marks";
+import { buildWorld } from "./scenery";
 
 export type Score = Pick<PlayerView, "id" | "name" | "colour" | "kills" | "deaths" | "left">;
 export type Hud = {
@@ -32,7 +35,7 @@ export type Hud = {
 export type Options = { sensitivity: number; volume: number };
 
 const BASE_SENSITIVITY = 0.0022; // radians per pixel at sensitivity 1
-const MAX_HOLES = 64, HOLE_SECONDS = 20, TRACER_SECONDS = 0.07, FEED_SECONDS = 5;
+const TRACER_SECONDS = 0.07, FEED_SECONDS = 5;
 const HEARING = 15, STRIDE = 2.2; // metres
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
@@ -43,7 +46,8 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
   renderer.autoClear = false;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(theme.game.sky);
-  scene.add(buildWorld(map));
+  const { world, shadowSize } = buildWorld(map);
+  scene.add(world);
   const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 200);
   camera.rotation.order = "YXZ";
   // The pistol is drawn in its own pass, so it never pokes through a wall.
@@ -57,10 +61,8 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
   audio.setVolume(options.volume);
   let sensitivity = options.sensitivity;
 
-  const holeGeometry = new THREE.PlaneGeometry(0.22, 0.22);
-  const holeMaterial = new THREE.MeshBasicMaterial({ map: bulletHoleTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
-  const holes: { mesh: THREE.Mesh; until: number }[] = [];
-  let nextHole = 0;
+  const marks = createMarks(bulletHoleTexture());
+  scene.add(marks.mesh);
   const tracerMaterial = new THREE.LineBasicMaterial({ color: theme.game.edge, transparent: true, opacity: 0.55 });
   const tracers = Array.from({ length: 8 }, () => {
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), tracerMaterial);
@@ -69,6 +71,7 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
     return { line, until: 0 };
   });
   let nextTracer = 0;
+  const skins = new FigureSkins();
   const figures = new Map<string, { figure: ReturnType<typeof buildFigure>; colour: number; skin: number; deadFor: number; walked: number }>();
 
   const keys = new Set<string>();
@@ -76,18 +79,20 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
   const taps = new Set<string>();
   let fire = false, fireTap = false, locked = false, yaw = 0, pitch = 0;
   let latest: Snapshot | null = null, me: PlayerView | undefined;
-  const before = new THREE.Vector3(), after = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, 1);
+  const before = new THREE.Vector3(), after = new THREE.Vector3();
   let eye = TUNING.standHeight - TUNING.eyeBelowTop, kick = 0, reloadDip = 0, clock = 0, shownHud = "", frames = 0, framesAt = 0, fps: number | null = null;
   let feed: (Hud["feed"][number] & { until: number })[] = [], feedKey = 0, hits = 0, headHit = false, killedBy = "";
 
   const nameOf = (id: string) => latest?.players.find((p) => p.id === id)?.name ?? "?";
   const pushHud = () => {
     const aimed = me?.alive && locked ? conn.aimedAt() : null, ping = conn.ping();
+    const showScores = keys.has("Tab");
+    const rows = showScores || latest?.ended ? latest?.players : undefined;
     const hud: Hud = {
       locked, alive: me?.alive ?? true, health: Math.ceil(me?.health ?? TUNING.maxHealth), ammo: me?.ammo ?? TUNING.magSize,
       reloading: me?.reloading ?? false, secondsLeft: latest ? Math.max(0, Math.ceil(latest.endsAt - latest.time)) : 0,
-      ended: latest?.ended ?? false, showScores: keys.has("Tab"),
-      scores: (latest?.players ?? []).map(({ id, name, colour, kills, deaths, left }) => ({ id, name, colour, kills, deaths, left })),
+      ended: latest?.ended ?? false, showScores,
+      scores: rows?.map(({ id, name, colour, kills, deaths, left }) => ({ id, name, colour, kills, deaths, left })) ?? [],
       aim: aimed ? nameOf(aimed) : "", killedBy: me?.alive ? "" : killedBy,
       feed: feed.map(({ key, killer, target, head }) => ({ key, killer, target, head })), hits, headHit,
       fps, ping: ping === null ? null : Math.round(ping),
@@ -104,15 +109,6 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
     audio.play(sound, right, 1 / (1 + distance / 8));
   };
 
-  const placeHole = (at: Vec3, normal: Vec3) => {
-    let hole = holes[nextHole];
-    if (!hole) { hole = { mesh: new THREE.Mesh(holeGeometry, holeMaterial), until: 0 }; holes.push(hole); scene.add(hole.mesh); }
-    nextHole = (nextHole + 1) % MAX_HOLES;
-    hole.mesh.position.set(at[0] + normal[0] * 0.01, at[1] + normal[1] * 0.01, at[2] + normal[2] * 0.01);
-    hole.mesh.quaternion.setFromUnitVectors(forward, new THREE.Vector3(...normal));
-    hole.mesh.visible = true;
-    hole.until = clock + HOLE_SECONDS;
-  };
   const onShot = (shot: Extract<GameEvent, { type: "shot" }>) => {
     const mine = shot.by === conn.playerId;
     if (mine && shot.target) { hits++; headHit = shot.hit === "head"; audio.play(headHit ? "headshot" : "hit"); }
@@ -124,7 +120,7 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
     tracer.line.geometry.setFromPoints([from, new THREE.Vector3(...shot.to)]);
     tracer.line.visible = true;
     tracer.until = clock + TRACER_SECONDS;
-    if (shot.hit === "wall" && shot.normal) placeHole(shot.to, shot.normal);
+    if (shot.hit === "wall" && shot.normal) marks.place(shot.to, shot.normal, clock);
   };
   const onEvent = (e: GameEvent) => {
     if (e.type === "shot") onShot(e);
@@ -147,8 +143,9 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
     if (!me || events.some((e) => e.type === "respawn" && e.id === conn.playerId)) { before.copy(after); yaw = player.yaw; pitch = 0; }
     me = player;
     for (const e of events) onEvent(e);
-    pushHud();
   });
+  // Practice supplies an initial view immediately. Later simulation steps share one HUD update per frame.
+  if (latest) pushHud();
 
   const input = (): PlayerInput => ({
     moveX: (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0),
@@ -189,6 +186,14 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
   document.addEventListener("keyup", onKeyUp);
   document.addEventListener("pointerlockchange", onLockChange);
 
+  function removeFigure(id: string) {
+    const entry = figures.get(id);
+    if (!entry) return;
+    scene.remove(entry.figure.root);
+    entry.figure.dispose();
+    figures.delete(id);
+  }
+
   /** Move, pose, fold, and remove the figures of the other players. */
   const drawOthers = (dt: number) => {
     const present = new Set<string>();
@@ -197,8 +202,8 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
       present.add(p.id);
       let entry = figures.get(p.id);
       if (!entry || entry.colour !== p.colour || entry.skin !== p.skin) {
-        if (entry) scene.remove(entry.figure.root);
-        entry = { figure: buildFigure(theme.players[p.colour].colour, p.skin), colour: p.colour, skin: p.skin, deadFor: 0, walked: 0 };
+        if (entry) removeFigure(p.id);
+        entry = { figure: buildFigure(theme.players[p.colour].colour, p.skin, skins), colour: p.colour, skin: p.skin, deadFor: 0, walked: 0 };
         figures.set(p.id, entry);
         scene.add(entry.figure.root);
       }
@@ -210,6 +215,7 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
         figure.root.scale.y = 1;
         figure.root.visible = true;
         figure.pose(p.crouched);
+        figure.ground(p.onGround ? shadowSize(p.pos) : 0);
         figure.opacity(p.protected ? 0.5 : 1);
         const speed = Math.hypot(p.vel[0], p.vel[2]);
         if (p.onGround && !p.crouched && speed > 1) {
@@ -224,7 +230,7 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
         figure.root.visible = entry.deadFor < TUNING.respawnTime;
       }
     }
-    for (const [id, entry] of figures) if (!present.has(id)) { scene.remove(entry.figure.root); figures.delete(id); }
+    for (const id of figures.keys()) if (!present.has(id)) removeFigure(id);
   };
 
   let width = 0, height = 0;
@@ -267,7 +273,7 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
     flash.visible = kick > 0.7;
     flash.rotation.z = clock * 40;
     drawOthers(dt);
-    for (const hole of holes) if (hole.mesh.visible && clock > hole.until) hole.mesh.visible = false;
+    marks.expire(clock);
     for (const tracer of tracers) if (tracer.line.visible && clock > tracer.until) tracer.line.visible = false;
 
     renderer.clear();
@@ -296,6 +302,9 @@ export function startGame(canvas: HTMLCanvasElement, map: GameMap, conn: MatchCo
       document.removeEventListener("pointerlockchange", onLockChange);
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       audio.close();
+      for (const id of figures.keys()) removeFigure(id);
+      discard(scene);
+      discard(viewScene);
       renderer.dispose();
     },
   };

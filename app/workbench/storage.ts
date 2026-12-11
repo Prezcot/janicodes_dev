@@ -13,7 +13,18 @@ function getIndexedDb(): IDBFactory {
   return indexedDb;
 }
 
+// A pending edit can start its transaction during pagehide without waiting for another database open.
+let connection: Promise<IDBDatabase> | undefined;
+
 function openDatabase(): Promise<IDBDatabase> {
+  connection ??= connect().catch(error => {
+    connection = undefined;
+    throw error;
+  });
+  return connection;
+}
+
+function connect(): Promise<IDBDatabase> {
   let indexedDb: IDBFactory;
   try {
     indexedDb = getIndexedDb();
@@ -43,7 +54,16 @@ function openDatabase(): Promise<IDBDatabase> {
         return;
       }
       settled = true;
-      resolve(request.result);
+      const database = request.result;
+      const release = () => {
+        database.onclose = null;
+        database.onversionchange = null;
+        connection = undefined;
+        database.close();
+      };
+      database.onversionchange = release;
+      database.onclose = release;
+      resolve(database);
     };
   });
 }
@@ -66,80 +86,43 @@ function serializedWorkspace(workspace: Workspace): string {
   return payload;
 }
 
-export async function loadWorkspace(): Promise<Workspace | null> {
+/** Read the workspace, or replace it with the supplied text. Resolve only after the transaction commits. */
+async function workspaceTransaction(payload?: string): Promise<unknown> {
   const database = await openDatabase();
+  const reading = payload === undefined;
+  const failure = reading ? "JANI//OS could not read the saved workspace" : "JANI//OS could not save the workspace";
   return new Promise((resolve, reject) => {
     let value: unknown;
-    let settled = false;
-    let transaction: IDBTransaction;
     try {
-      transaction = database.transaction(STORE_NAME, "readonly");
-    } catch (error) {
-      database.close();
-      reject(new Error("JANI//OS could not read the saved workspace.", error instanceof Error ? { cause: error } : undefined));
-      return;
-    }
-    const finishError = (message: string, cause?: unknown) => {
-      if (settled) return;
-      settled = true;
-      database.close();
-      reject(new Error(message, cause instanceof Error ? { cause } : undefined));
-    };
-    transaction.onerror = () => finishError("JANI//OS could not read the saved workspace.", transaction.error);
-    transaction.onabort = () => finishError("JANI//OS could not read the saved workspace because the transaction was aborted.", transaction.error);
-    transaction.oncomplete = () => {
-      if (settled) return;
-      settled = true;
-      database.close();
-      if (typeof value !== "string") return resolve(null);
-      try {
-        const parsed: unknown = JSON.parse(value);
-        resolve(isWorkspace(parsed) ? parsed : null);
-      } catch {
-        resolve(null);
+      const transaction = database.transaction(STORE_NAME, reading ? "readonly" : "readwrite");
+      transaction.onerror = () => reject(new Error(failure + ".", { cause: transaction.error }));
+      transaction.onabort = () => reject(new Error(failure + " because the transaction was aborted.", { cause: transaction.error }));
+      transaction.oncomplete = () => resolve(value);
+      const store = transaction.objectStore(STORE_NAME);
+      if (reading) {
+        const request = store.get(WORKSPACE_KEY);
+        request.onsuccess = () => { value = request.result; };
+      } else {
+        store.put(payload, WORKSPACE_KEY);
+        transaction.commit?.();
       }
-    };
-    try {
-      transaction.objectStore(STORE_NAME).get(WORKSPACE_KEY).onsuccess = (event) => {
-        value = (event.target as IDBRequest).result;
-      };
     } catch (error) {
-      finishError("JANI//OS could not read the saved workspace.", error);
+      reject(new Error(failure + ".", { cause: error }));
     }
   });
 }
 
+export async function loadWorkspace(): Promise<Workspace | null> {
+  const value = await workspaceTransaction();
+  if (typeof value !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isWorkspace(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveWorkspace(workspace: Workspace): Promise<void> {
-  const payload = serializedWorkspace(workspace);
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let transaction: IDBTransaction;
-    try {
-      transaction = database.transaction(STORE_NAME, "readwrite");
-    } catch (error) {
-      database.close();
-      reject(new Error("JANI//OS could not save the workspace.", error instanceof Error ? { cause: error } : undefined));
-      return;
-    }
-    const finishError = (message: string, cause?: unknown) => {
-      if (settled) return;
-      settled = true;
-      database.close();
-      reject(new Error(message, cause instanceof Error ? { cause } : undefined));
-    };
-    transaction.onerror = () => finishError("JANI//OS could not save the workspace.", transaction.error);
-    transaction.onabort = () => finishError("JANI//OS could not save the workspace because the transaction was aborted.", transaction.error);
-    transaction.oncomplete = () => {
-      if (settled) return;
-      settled = true;
-      database.close();
-      resolve();
-    };
-    try {
-      transaction.objectStore(STORE_NAME).put(payload, WORKSPACE_KEY);
-    } catch (error) {
-      finishError("JANI//OS could not save the workspace.", error);
-    }
-  });
+  await workspaceTransaction(serializedWorkspace(workspace));
 }

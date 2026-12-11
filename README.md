@@ -18,7 +18,7 @@ Open http://127.0.0.1:3000. The desktop opens at once and saves your workspace i
 - Desktop text files, project files, and a Home/Projects file manager.
 - Resizable windows with direct dragging, shadow lift, close, minimize, restore and maximize controls.
 - Motion transitions and Lucide icons; desktop shortcuts open on one click.
-- Desktop context menus, folder renaming and new text files with automatic saving.
+- Desktop context menus, folder renaming and new text files with automatic saving. The editor saves the first edit immediately. During continuous typing it saves the latest text every 300 ms. Save, Ctrl or Cmd + S, leaving the text field, closing the editor or hiding the page sends any pending edit to storage.
 - Editable notes with explicit Save, plus text-file downloads.
 - Browser-style search launcher that opens DuckDuckGo in a real tab.
 - A taskbar clock with the time and the date. Esc closes the active window, except from a text field or from inside the game.
@@ -35,12 +35,14 @@ The portfolio text is in the `docs` table in `app/workbench/desktop.tsx`. The on
 - `app/page.tsx`: startup, saved or temporary session state, ordered writes.
 - `app/workbench/desktop.tsx` and `desktop.css`: desktop and applications.
 - `app/workbench/app-window.tsx`: window movement, resizing and animation.
-- `app/workbench/storage.ts`: validated IndexedDB reads/writes and byte-budget checks.
+- `app/workbench/autosave.ts` groups rapid edits to each text file. The workspace still saves changes in order.
+- `app/workbench/storage.ts` checks workspace contents and size. It reuses the IndexedDB connection until it closes or another tab requests an upgrade.
 - `app/workbench/types.ts`: the workspace type and the storage limit.
 
 ## Validation
 
 ```sh
+pnpm test
 pnpm typecheck
 pnpm lint
 pnpm build
@@ -50,6 +52,6 @@ pnpm build
 
 - ESLint. It also refuses a colour value outside `theme/theme.ts`, in code and in the style files.
 - knip, which finds unused files, exports, and dependencies.
-- jscpd, which finds copied blocks. `.jscpd-baseline.json` lists the 4 copies that exist now, and a new copy fails the check. After you remove a copy, run `pnpm exec jscpd --update-baseline`.
+- jscpd, which finds copied blocks. The baseline in `.jscpd-baseline.json` is empty. A new copy fails the check.
 
 Verified in Chromium: note persistence after reload (including empty notes), file navigation, search URL generation, window dragging/minimize/restore/maximize, and 390px layout. Storage validation and multibyte UTF-8 budget rejection were checked with Node's assertions against compiled storage code. Search launch was intercepted during testing; external results were not inspected.

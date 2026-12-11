@@ -1,4 +1,4 @@
-import { aimedAt, applyInput, createMatch, drainEvents, join, mirror, reconcile, snapshot, STEP } from "../sim";
+import { aimedAt, applyInput, createMatch, drainEvents, join, mirror, playerView, reconcile, STEP } from "../sim";
 import type { GameEvent, GameMap, PlayerInput, PlayerView, Snapshot } from "../sim";
 import type { MatchConnection } from "./connection";
 import { BATCH, type ClientMessage, type ServerMessage } from "./protocol";
@@ -33,6 +33,8 @@ export function connectRoom(options: { url: string; map: GameMap; id: string; na
   const onMessage = (message: ServerMessage) => {
     if (message.t === "refused") { finish(message.reason); return; }
     if (message.t === "joined") {
+      updates.length = 0;
+      clockOffset = null;
       if (!replica.players.has(id)) join(replica, options);
       joined = true; lostAt = 0; spawned = true;
       return;
@@ -40,7 +42,15 @@ export function connectRoom(options: { url: string; map: GameMap; id: string; na
     if (message.t === "pong") { ping = performance.now() - message.at; return; }
     const now = performance.now() / 1000, offset = message.snap.time - now;
     clockOffset = clockOffset === null ? offset : lerp(clockOffset, offset, 0.1);
-    updates.push({ at: now, snap: message.snap });
+    // Short updates keep the same active rows in join order. A roster change always sends every row.
+    const previous = updates[updates.length - 1]?.snap;
+    const snap = message.snap;
+    if (message.activeOnly && previous) {
+      const active = snap.players;
+      let index = 0;
+      snap.players = previous.players.map(p => p.left ? p : active[index++]);
+    }
+    updates.push({ at: now, snap });
     if (updates.length > 20) updates.shift();
     for (const e of message.events) {
       fromServer.push(e.type === "shot" && e.by === id ? { ...e, echo: true } : e);
@@ -55,7 +65,7 @@ export function connectRoom(options: { url: string; map: GameMap; id: string; na
 
   const open = () => {
     ws = new WebSocket(url);
-    ws.onopen = () => send({ t: "join", id, name: options.name, colour: options.colour, skin: options.skin });
+    ws.onopen = () => send({ t: "join", id, name: options.name, colour: options.colour, skin: options.skin, activeOnly: true });
     ws.onmessage = (e) => onMessage(JSON.parse(e.data as string));
     ws.onclose = () => {
       if (done) return;
@@ -77,6 +87,7 @@ export function connectRoom(options: { url: string; map: GameMap; id: string; na
     for (let i = updates.length - 2; i >= 0; i--) if (updates[i].snap.time <= time) { a = updates[i]; b = updates[i + 1]; break; }
     const k = b.snap.time > a.snap.time ? Math.min(1, Math.max(0, (time - a.snap.time) / (b.snap.time - a.snap.time))) : 1;
     return b.snap.players.filter((p) => p.id !== id).map((p) => {
+      if (p.left) return p;
       const from = a.snap.players.find((q) => q.id === p.id);
       if (!from || !from.alive || !p.alive || Math.hypot(p.pos[0] - from.pos[0], p.pos[2] - from.pos[2]) > 5) return p; // just spawned
       return { ...p, pos: [lerp(from.pos[0], p.pos[0], k), lerp(from.pos[1], p.pos[1], k), lerp(from.pos[2], p.pos[2], k)], yaw: turn(from.yaw, p.yaw, k), pitch: lerp(from.pitch, p.pitch, k) };
@@ -107,7 +118,7 @@ export function connectRoom(options: { url: string; map: GameMap; id: string; na
       // Show this player's own shots at once. Whether they hit a player comes from the server.
       const local = drainEvents(replica).flatMap((e): GameEvent[] =>
         e.type === "shot" && e.by === id ? [{ ...e, hit: e.target ? "none" : e.hit, target: undefined }] : e.type === "empty" || e.type === "reload" ? [e] : []);
-      const self = snapshot(replica).players.find((p) => p.id === id)!;
+      const self = playerView(replica, me);
       const merged: Snapshot = {
         ...latest,
         players: [{ ...self, name: mine?.name ?? self.name, kills: mine?.kills ?? 0, deaths: mine?.deaths ?? 0, protected: mine?.protected ?? false }, ...others],

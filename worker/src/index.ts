@@ -105,7 +105,16 @@ export class GameRoom extends DurableObject<Env> {
     // After a restart, bring the room back with its scores and the time it has left.
     ctx.blockConcurrencyWhile(async () => {
       const saved = await ctx.storage.get<Saved>("room");
-      if (!saved) return;
+      if (!saved) {
+        // A room can sleep between accepting a socket and receiving its first join.
+        const pending = ctx.getWebSockets();
+        const code = pending[0]?.deserializeAttachment()?.code;
+        if (!code || !(await lobbyOf(env).has(code))) return;
+        this.code = code;
+        this.start();
+        for (const ws of pending) this.room!.connect(ws.deserializeAttachment().id);
+        return;
+      }
       if (saved.room.endsIn !== null) saved.room.endsIn -= (Date.now() - saved.savedAt) / 1000;
       this.code = saved.code;
       if (saved.room.endsIn !== null && saved.room.endsIn <= 0) await this.shutdown();
@@ -119,6 +128,11 @@ export class GameRoom extends DurableObject<Env> {
       close: (client) => { for (const ws of this.ctx.getWebSockets(client)) try { ws.close(1000, "closed by room"); } catch { /* already closed */ } },
       changed: () => this.report(),
     }, saved);
+    if (saved) this.startClock();
+  }
+
+  private startClock() {
+    if (this.timer !== undefined) return;
     this.lastTick = Date.now();
     this.timer = setInterval(() => this.tick(), TICK_MS);
   }
@@ -126,6 +140,8 @@ export class GameRoom extends DurableObject<Env> {
   /** Save the room, and tell the room list when the list would show something new. */
   private report() {
     if (!this.room) return;
+    // The first change is a successful join. Opening a socket alone needs no ticks.
+    this.startClock();
     void this.ctx.storage.put<Saved>("room", { code: this.code, room: this.room.save(), savedAt: Date.now() });
     const { players, colours, endsIn } = this.room.info();
     const key = JSON.stringify([players, colours, endsIn === null]);
@@ -143,7 +159,9 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private async shutdown() {
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer !== undefined) clearInterval(this.timer);
+    this.timer = undefined;
+    this.listed = "";
     this.room = undefined;
     for (const ws of this.ctx.getWebSockets()) try { ws.close(1000, "room closed"); } catch { /* already closed */ }
     await this.ctx.storage.deleteAll();
@@ -157,25 +175,26 @@ export class GameRoom extends DurableObject<Env> {
       const code = new URL(request.url).pathname.split("/")[2];
       if (!(await lobbyOf(this.env).has(code))) return json({ error: "no room" }, 404);
       this.code = code;
-      this.start();
+      if (!this.room) this.start();
     }
     const [client, server] = Object.values(new WebSocketPair());
     const id = crypto.randomUUID();
     this.ctx.acceptWebSocket(server, [id]);
-    server.serializeAttachment(id);
+    server.serializeAttachment({ id, code: this.code });
     this.room!.connect(id);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
     if (!this.room) { ws.close(1000, "room closed"); return; }
-    try { this.room.receive(ws.deserializeAttachment(), JSON.parse(data as string)); } catch { /* not a valid message */ }
+    try { this.room.receive(ws.deserializeAttachment().id, JSON.parse(data as string)); } catch { /* not a valid message */ }
     if (this.room.closed) this.ctx.waitUntil(this.shutdown());
   }
 
   webSocketClose(ws: WebSocket) {
     if (!this.room) return;
-    this.room.disconnect(ws.deserializeAttachment());
+    this.room.disconnect(ws.deserializeAttachment().id);
     if (this.room.closed) this.ctx.waitUntil(this.shutdown());
+    else if (this.timer === undefined && !this.room.clients().length) this.room = undefined;
   }
 }

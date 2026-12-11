@@ -42,6 +42,10 @@ The single record of what the game is, what is built, and what is verified. Upda
 - 34 by 28 metres: a lower yard and an upper deck 1.4 metres high.
 - Two ramps and one step crate lead up. Low walls and crates are 1.2 metres high.
 - Eight spawn points, five in the yard and three on the deck.
+- The daylight scene has paper mountains, clouds and gliders. Signs mark the yard and deck. Arrows mark the ramps. Crates look like taped parcels.
+- The client draws the shadows of fixed boxes on the two floor textures when it builds the map. It draws surfaces with the same print together.
+- The lobby and the match use the same paper figure with a visor, collar and boots. The client keeps each pose after its first use. The visible height follows the standing and crouching heights in the simulation.
+- Known limit. The shadow at a player's feet appears only on the yard and deck floors. It shrinks near the edge of the deck. It disappears on ramps, steps and boxes, and during jumps.
 
 **Screen, sound, and controls**
 - On screen: crosshair, health, ammo, kill feed, time left. Tab shows kills and deaths. The top right corner shows the frame rate, and in a room the ping. The kill feed is under them. The frame rate is the count of frames that the game rendered in the last second of real time. After a hidden tab or a minimized window shows again, the frame rate is blank until one new second is counted. The game does not handle a lost graphics context, and the frame rate is not correct in that state. Known limit: the screen shows a new frame rate or ping only when the game draws a frame. So after a connection drop, or after a minimized window shows again, the old value stays for one frame, about 16 ms at 60 fps. Known limit: the counters add one row above the kill feed, 18 px, or 32 px when they wrap in a narrow game. So in a small game window a kill feed with three or four rows reaches "Killed by" sooner than before. With four one-line rows, in a game narrower than about 540 px, this now happens under about 410 px of height. Before, it happened under about 355 px. Rows with long names that wrap make it happen in larger windows.
@@ -77,6 +81,11 @@ Decisions made while building:
 - Plain three.js, without React Three Fiber. The game is one imperative loop. React draws only the screen display.
 - Movement runs in fixed steps of 1/60 second, one step for each input. The server applies the same steps, so the client predicts its own movement exactly.
 - The client sends 3 inputs in one message, 20 messages per second. The room sends state 30 times per second.
+- A new room starts its simulation clock on the first successful join. A restored room starts the clock at once so the reconnect window still expires.
+- Clients that ask for `activeOnly` keep the score rows of players who left. The server sends all rows in join order on a roster change and at the end of play. Between those updates it sends only active players, in the same order. Older clients and older servers use full updates.
+- The lobby stops requesting rooms while minimized or while the look menu is open. It refreshes when it returns. Both previews stop drawing while minimized. Still previews redraw when the view or selection changes.
+- The game updates the screen display once per frame after all input steps. A change of mouse lock updates it immediately. The game only builds score rows for Tab and the final count.
+- The renderer draws wall marks together. Figures with the same look share textures until the last figure leaves. Each figure can still fade independently.
 - Ping: each 2 seconds of play, the client sends a `ping` message with its own clock time, and the room sends the time back in a `pong` message. The ping on screen is the time between the two. This adds 1 message to each 40 that a player sends. A hidden tab or a minimized game window sends no ping. An older room ignores `ping`, and the client then shows only the frame rate. The ping includes the time that the browser waits before it reads the answer. A browser that is busy with drawing reads it late, so the ping then reads too high. The ping is unknown again when the connection drops.
 - Other players are shown 0.1 seconds in the past. For a shot, the server moves them back to where the shooter saw them, by at most 0.4 seconds.
 - A deliberate "Leave room" frees the slot at once. A dropped connection holds the slot and colour for 20 seconds.
@@ -100,7 +109,12 @@ Not done:
 
 ## Verification
 
-- Automated: `pnpm test` runs 73 tests of the simulation, the room logic, the room connection, and the origin check through their public functions.
+- The 80 tests in `pnpm test` cover the simulation, rooms, networking, allowed origins, figures, wall marks and desktop autosave.
+- Daylight scene, 2026-12-12. Local Chrome ran the production build with simulated room updates and mouse lock. Checked six views, crouching, jumping, spawn protection, folding, fading, return to play, scores and the final count. Both sliders stayed in the game menu. Changed both values and checked them after resuming, in practice and after a page reload.
+- In three runs per build on an M3 Pro, the same four-player view at 958 × 558 took 128 WebGL draw calls per frame at `bddf7d0` and 61 with the daylight art. Both held about 60 fps. Before texture sharing, the median time from Join to the first draw call rose from 50 to 62 ms.
+- Local Chrome with simulated room updates, 2026-12-12. The four-player view used an estimated 17.8 MiB of texture storage with shared artwork, including smaller copies for distant views. The estimates were 21.2 MiB before sharing and 13.6 MiB at `bddf7d0`. With 64 visible wall marks the daylight scene took 62 draw calls per frame, down from 125. Over 6.4 seconds the minimized lobby made no draw calls or room requests.
+- Local Worker under `wrangler dev`, 2026-12-12. Scripted clients checked disconnect before join, mixed full and short updates, a refused colour, ping, forced reconnect, returning to a room and closure after the last deliberate exit. A separate simulation checked the timer on wake and restart.
+- In a one-second room simulation with four active players and 16 departed players, each new client received 42.2 KiB of snapshot JSON. Each older client received 179.0 KiB. This excludes transport overhead and compression.
 - Live on one machine, 2026-11-17, with the Worker under `wrangler dev` and one browser player plus two scripted players:
   - Room list, create, join, and a refused colour worked. The fifth room was refused. An empty room left the list.
   - The browser player ran 6.00 m in 1 second in a room, so prediction and the server agree.
@@ -113,10 +127,10 @@ Not done:
 - Frame rate and ping, live on one machine, 2026-11-18, with the Worker under `wrangler dev`, in a browser with no window: in a room, the corner showed "60 fps" and "1 ms", and the browser sent 3 pings and got 3 answers in 5 seconds. A scripted player measured 1.4 to 3.4 ms for the same round trip. With drawing in software, the same room showed "16 ms". In practice the corner showed only "60 fps". With the frame callback slowed by a script, one frame each 200 ms read "5 fps", each 1200 ms "1 fps", and each 2500 ms "0 fps". After a minimize and restore, the frame rate was blank and then read "60 fps". In a game 298 px wide the counters wrapped and stayed 7 px clear of the timer. The place of the kill feed under the counters was checked with sample rows put into the page, not with real kills. Not checked: a second player, and a real change of tab.
 - Review of the whole repository at `05b2718`, 2026-11-19: the review compared this record and `README.md` with the code. Where they did not agree, the record was changed to describe the code. No behaviour was changed. Each corrected line was read against the code. The same change added three checks to `pnpm lint` and removed the word `export` from 4 values that only their own file uses. The idle player who joins again was also seen in a scratch test by the reviewer.
 - Not verified:
-  - The fall flat gag, the lobby in a narrow window, and the site icon in a real browser tab and on a phone.
+  - The fall flat gag and the site icon in a real browser tab and on a phone.
   - Another player's pistol look as drawn on their figure in a match. The room sends the right look to every player, and the lobby figure draws it, but nobody has looked at it in a match.
-  - The final kill count screen in Sea glass, hover states, and narrow screens.
+  - Hover states and the full game flow in a narrow window. The top of the narrow lobby was checked.
   - Mouse lock with a real mouse. The automated browser cannot lock the mouse, so the lock was simulated.
   - Sound. The automated browser has no audio output.
-  - The final kill count screen, the reconnect after a dropped connection, and a room restart. Their logic is tested, but nobody has seen them run.
+  - The final kill count from a live room and a room restart on Cloudflare.
   - Lag between real players in different places.

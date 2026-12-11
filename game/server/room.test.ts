@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClientMessage, ServerMessage } from "../net/protocol";
-import { STEP } from "../sim";
+import { STEP, TUNING } from "../sim";
 import { flatMap, input } from "../sim/testing";
 import { createRoom } from "./room";
 
@@ -22,6 +22,25 @@ const setup = () => {
 const forward = (n: number, seq: number): ClientMessage => ({ t: "in", seq, inputs: Array.from({ length: n }, () => input({ moveZ: 1 })) });
 
 describe("a room", () => {
+  it("sends departed scores on roster changes and keeps old clients on full updates", () => {
+    const { room, enter, snap } = setup();
+    room.connect("new");
+    room.receive("new", { t: "join", id: "new", name: "New", colour: 0, activeOnly: true });
+    enter("old", 1);
+    enter("guest", 2);
+    room.disconnect("guest");
+    room.tick(TICK);
+    expect(snap("new").snap.players[2]).toMatchObject({ id: "guest", left: true });
+    room.tick(TICK);
+    expect(snap("new").snap.players.map(p => p.id)).toEqual(["new", "old"]);
+    expect(snap("new").activeOnly).toBe(true);
+    expect(snap("old").snap.players[2]).toMatchObject({ id: "guest", left: true });
+    enter("back", 2, "guest");
+    room.tick(TICK);
+    expect(snap("new").snap.players[2]).toMatchObject({ id: "guest", left: false });
+    expect(snap("new").activeOnly).toBeUndefined();
+  });
+
   it("accepts a player and sends them a snapshot every tick", () => {
     const { room, sent, enter, snap } = setup();
     enter("c1", 0);
@@ -29,6 +48,29 @@ describe("a room", () => {
     room.tick(TICK);
     expect(snap("c1").snap.players).toHaveLength(1);
     expect(snap("c1").me).toMatchObject({ alive: true, health: 100 });
+  });
+
+  it("includes idle players on removal, on a late join and in the final count", () => {
+    const { room, snap, enter } = setup();
+    enter("idle", 1);
+    room.connect("player");
+    room.receive("player", { t: "join", id: "player", name: "Player", colour: 0, activeOnly: true });
+    room.tick(TUNING.idleSeconds - 1);
+    room.receive("player", forward(1, 1));
+    room.tick(1);
+    expect(snap("player").snap.players[0]).toMatchObject({ id: "idle", left: true });
+    room.tick(TICK);
+    expect(snap("player").activeOnly).toBe(true);
+    room.connect("late");
+    room.receive("late", { t: "join", id: "late", name: "Late", colour: 2, activeOnly: true });
+    room.tick(TICK);
+    expect(snap("late").snap.players[0]).toMatchObject({ id: "idle", left: true });
+    for (let i = 1; !snap("late").snap.ended && i <= TUNING.roomSeconds; i++) {
+      room.receive("late", { t: "in", seq: i, inputs: [input({ yaw: i })] });
+      room.tick(1);
+    }
+    expect(snap("late").snap.ended).toBe(true);
+    expect(snap("late").snap.players.map(p => p.id)).toEqual(["idle", "player", "late"]);
   });
 
   it("refuses a taken colour and closes that connection", () => {

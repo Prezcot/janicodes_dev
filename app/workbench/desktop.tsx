@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Crosshair, FileText, Folder, Globe, NotebookPen } from "lucide-react";
 import AppWindow, { type Win } from "./app-window";
+import { createAutosave } from "./autosave";
 import "./desktop.css";
 
 type Props = { files: Record<string, string>; onSaveFile: (name: string, content: string) => Promise<void>; folderName: string; onRenameFolder: (name: string) => Promise<void>; initialNote: string; isLive: boolean; onSaveNote: (note: string) => Promise<void> };
@@ -204,7 +205,7 @@ function Clock() {
 function WindowContent({ files, onSaveFile, folderName, win, folder, setFolder, open, note, setNote, save, saveState, saveError, isLive, fileText }: ContentProps) {
   if (win.file && Object.hasOwn(files, win.file)) return <SavedFileEditor name={win.file} initialText={files[win.file]} onSave={onSaveFile} isLive={isLive} />;
   if (win.file === "start-here.txt") return <div className="window-body"><h1>I&apos;m <span>Jani.</span></h1><p>I&apos;m a software engineer. I build web and mobile products for startups and clients.</p><div className="welcome-actions"><button className="btn primary" onClick={() => open("game")}>Play Paper Arena</button><button className="btn" onClick={() => open("editor", "experience.txt")}>Experience</button><button className="btn" onClick={() => { setFolder("Projects"); open("files"); }}>Projects</button><button className="btn" onClick={() => open("editor", "contact.txt")}>Contact</button></div><div className="rule" /><p className="welcome-hint">This site works like a desktop. Click an icon to open it. Paper Arena is a multiplayer pistol game that runs in a window here.</p></div>;
-  if (win.kind === "game") return <Game />;
+  if (win.kind === "game") return <Game minimized={!!win.minimized} />;
   if (win.kind === "browser") return <div className="window-body"><form className="browser-form" onSubmit={e => { e.preventDefault(); const q = (e.currentTarget.elements.namedItem("q") as HTMLInputElement).value.trim(); if (q) window.open(`https://duckduckgo.com/?q=${encodeURIComponent(q)}`, "_blank", "noopener"); }}><input name="q" aria-label="Search the web" placeholder="Search the web…" /><button>Search</button></form><div className="browser-hint">Search opens a real browser tab.</div><div className="bookmarks"><a className="bookmark" href="https://www.kishcoach.com/" target="_blank" rel="noopener"><strong>KishCoach</strong><small>Coaching marketplace · opens externally</small></a><a className="bookmark" href="https://apps.apple.com/us/app/frenzz/id6762831131" target="_blank" rel="noopener"><strong>Frenzz</strong><small>iOS app on the App Store · opens externally</small></a><a className="bookmark" href="https://github.com/Prezcot" target="_blank" rel="noopener"><strong>GitHub</strong><small>github.com/Prezcot · opens externally</small></a><a className="bookmark" href="https://www.linkedin.com/in/janindu-mapa" target="_blank" rel="noopener"><strong>LinkedIn</strong><small>linkedin.com/in/janindu-mapa · opens externally</small></a></div></div>;
   if (win.kind === "files") return <div className="file-layout"><nav className="file-tree"><button className={folder === "Home" ? "active" : ""} onClick={() => setFolder("Home")}>Home</button><button className={folder === "Projects" ? "active" : ""} onClick={() => setFolder("Projects")}>{folderName}</button></nav><div className="file-content"><h3>{folder === "Projects" ? folderName : folder}</h3><p>{folder === "Projects" ? "Things I have built. Click a file to read about it." : "Files on this desk. Click a file to open it."}</p><div className="file-list">{(folder === "Home" ? ["start-here.txt", "experience.txt", "skills.txt", "contact.txt", "notes.txt", ...Object.keys(files)] : projectFiles).map(f => <button key={f} onClick={() => open("editor", f)}><FileText size={16} aria-hidden="true" />{f}</button>)}</div></div></div>;
   const editable = win.file === "notes.txt"; return <div className="window-body"><div className="editor-meta">plain text · {editable ? "editable" : "read only"}</div>{editable ? <><textarea value={note} onChange={e => setNote(e.target.value)} disabled={saveState === "saving"} aria-label="Notes" /><div className="editor-actions"><button className="btn primary" onClick={save} disabled={saveState === "saving"}>Save</button><span>{saveState === "saving" ? "Saving…" : saveState === "saved" ? (isLive ? "Saved for live session." : "Saved in this browser.") : saveState === "error" ? `Could not save: ${saveError}` : ""}</span></div></> : <><pre className="editor-copy">{linked(fileText(win.file || "start-here.txt"))}</pre><button className="download" onClick={() => { const url = URL.createObjectURL(new Blob([fileText(win.file || "start-here.txt")], { type: "text/plain" })); const a = document.createElement("a"); a.href = url; a.download = win.file || "note.txt"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>Download</button></>}</div>;
@@ -215,10 +216,47 @@ function SavedFileEditor({ name, initialText, onSave, isLive }: { name: string; 
   const [text, setText] = useState(initialText);
   const [status, setStatus] = useState("Saved");
   const revision = useRef(0);
-  const persist = (value: string) => {
+  const [autosave] = useState(createAutosave);
+
+  useEffect(() => {
+    const onHide = () => { if (document.hidden) autosave.flush(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", autosave.flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", autosave.flush);
+      autosave.flush();
+    };
+  }, [autosave]);
+
+  const edit = (value: string) => {
+    setText(value);
     const version = ++revision.current;
     setStatus("Saving…");
-    void onSave(name, value).then(() => { if (version === revision.current) setStatus("Saved"); }).catch(error => { if (version === revision.current) setStatus(error instanceof Error ? error.message : "Save failed"); });
+    autosave.schedule(() => {
+      void onSave(name, value).then(() => {
+        if (version === revision.current) setStatus("Saved");
+      }).catch(error => {
+        if (version === revision.current) setStatus(error instanceof Error ? error.message : "Save failed");
+      });
+    });
   };
-  return <div className="window-body"><div className="editor-meta">plain text · autosave</div><textarea aria-label="File contents" value={text} onChange={e => { setText(e.target.value); persist(e.target.value); }} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); persist(text); } }} /><div className="editor-actions"><button className="btn primary" onClick={() => persist(text)}>Save</button><span role="status">{status}{status === "Saved" ? (isLive ? " for this temporary session" : " in this browser") : ""}</span></div></div>;
+  const saveNow = () => {
+    if (status !== "Saving…" && status !== "Saved") edit(text); // Retry a failed write.
+    autosave.flush();
+  };
+  return <div className="window-body">
+    <div className="editor-meta">plain text · autosave</div>
+    <textarea aria-label="File contents" value={text} onChange={e => edit(e.target.value)} onBlur={autosave.flush}
+      onKeyDown={e => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+          e.preventDefault();
+          saveNow();
+        }
+      }} />
+    <div className="editor-actions">
+      <button className="btn primary" onClick={saveNow}>Save</button>
+      <span role="status">{status}{status === "Saved" ? (isLive ? " for this temporary session" : " in this browser") : ""}</span>
+    </div>
+  </div>;
 }
