@@ -1,0 +1,23 @@
+Slipway recordings
+
+All four recordings are from Freesound. Each author released the recording under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+turbo.wav
+Import car revs on Chassis Dyno with Turbo.wav by editboy23
+https://freesound.org/people/editboy23/sounds/496171/
+
+mini.wav
+Car Engine Contact Recording-Mini Cooper S 2019_Gear Shift.wav by TheLittleCrow
+https://freesound.org/people/TheLittleCrow/sounds/669623/
+
+caprice.wav
+Chevrolet Caprice (motor at different speeds & driving away) by romanholtwick
+https://freesound.org/people/romanholtwick/sounds/391671/
+
+blow.wav
+Turbo Spooling and Blow Off.WAV by EwanPenman11
+https://freesound.org/people/EwanPenman11/sounds/659544/
+
+Slipway uses short, filtered mono excerpts at 24 kHz. The engine clips crossfade at the loop boundary.
+The turbo release uses a short fade. The game changes pitch and blends layers as you drive.

@@ -8,7 +8,7 @@ import type { CSSProperties, PointerEvent, ReactNode, RefObject } from "react";
 export type Win = {
   id: string;
   title: string;
-  kind: "editor" | "files" | "browser" | "game";
+  kind: "editor" | "files" | "browser" | "game" | "slipway";
   file?: string;
   minimized?: boolean;
   maximized?: boolean;
@@ -138,6 +138,7 @@ export default function AppWindow({ win, z, taskRefs, onFocus, onClose, onMin, o
 
   function stopDrag() { resize.current = null; drag.current = null; setDragging(false); }
 
+  const game = win.kind === "game" || win.kind === "slipway";
   return <motion.section
     ref={element}
     role="region"
@@ -147,7 +148,7 @@ export default function AppWindow({ win, z, taskRefs, onFocus, onClose, onMin, o
     data-sized={size ? true : undefined}
     data-minimized={win.minimized || undefined}
     data-dragging={dragging || undefined}
-    className={`app-window ${win.file === "start-here.txt" ? "welcome-note" : ""} ${win.kind === "game" ? "game-window" : ""} ${win.maximized ? "maximized" : ""}`}
+    className={`app-window ${win.file === "start-here.txt" ? "welcome-note" : ""} ${game ? "game-window" : ""} ${win.maximized ? "maximized" : ""}`}
     layout={!reduced}
     layoutDependency={Boolean(win.maximized)}
     initial={reduced ? false : { opacity: 0, scaleX: 0.97, scaleY: 0.97, y: 6 }}

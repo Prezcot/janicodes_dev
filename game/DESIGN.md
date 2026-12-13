@@ -120,3 +120,32 @@ Not done:
   - Sound. The automated browser has no audio output.
   - The final kill count screen, the reconnect after a dropped connection, and a room restart. Their logic is tested, but nobody has seen them run.
   - Lag between real players in different places.
+
+## Slipway
+
+Slipway is a separate, solo game. The desktop loads it when its window opens.
+It shares the Workbench window frame, theme, three.js dependency and fixed time step with Paper Arena.
+It owns its input, renderer and audio. It does not read Paper Arena settings or open a room connection.
+
+- `game/sim/tuning.ts` defines the three cars, handling and control points for the three loops.
+- `game/slipway/route.ts` samples a closed curve. Selection outlines, road meshes, camera and vehicle motion all use those samples.
+- `drive.ts` tracks progress and sideways displacement. The direction of travel and the angle of the body can differ during a slide.
+  Balanced uses route-specific steering assistance. A handbrake tap tightens the turn. Steering against a slide helps restore grip.
+  Original retains the earlier steering response, assistance, drift angle and drag. A change takes effect on resume without a reset.
+  The handling choice belongs to the open game. A new session starts in Balanced.
+- `controls.ts` keeps held keys and touch pointers separate. A tap between frames lasts at least one simulation step.
+  In Balanced the last direction pressed takes priority. In Original opposite directions cancel.
+- `motion.ts` advances the car at 60 Hz and interpolates its position and angles for the camera, wheels and tyre effects.
+  A reset clears both poses. A lap wraps forward through the finish. Short taps keep the brake lights visible.
+  Balanced reserves smoke and tracks for a slide. Both modes use each car's rear axle position.
+- `scene.ts` draws the moving car, scenery, shadows, tyre marks, smoke and sparks. The menus and distant sky use original illustrations in `public/slipway/`.
+  The first contact on either side sends out one burst of sparks. Steering clear lets the next contact trigger another burst.
+- `coachwork.ts` shapes the curved body and glass. Fixed details share one mesh per material. `wheels.ts` handles steering and wheel spin.
+- `SoundPicker.tsx` lets the player select a mix in the garage and pause menu. Each car keeps its own setting.
+  Changing the mix leaves the drive paused in place. Browser storage is optional.
+- `sound.ts` starts on Drive. It blends local engine recordings with synthesized tyre and road noise.
+  `revs.ts` uses speed, throttle and slip to control pitch. Its automatic gear changes affect sound only.
+  Turbo adds a short release on upshifts or when the driver lifts off under boost. Cape Loop adds echo under the covered road.
+  See [recording credits](../public/slipway/audio/credits.txt). Driving continues if a sample fails to load.
+- `Race.tsx` pauses the drive and drops held input when the window becomes inactive. Resuming requires a player action.
+- Known limit. The car stays on the road and travels forward. The game has no reverse gear or off-road driving.

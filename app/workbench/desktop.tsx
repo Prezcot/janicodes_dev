@@ -3,15 +3,32 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Crosshair, FileText, Folder, Globe, NotebookPen } from "lucide-react";
+import { CarFront, Crosshair, FileText, Folder, Globe, NotebookPen } from "lucide-react";
 import AppWindow, { type Win } from "./app-window";
 import "./desktop.css";
 
 type Props = { files: Record<string, string>; onSaveFile: (name: string, content: string) => Promise<void>; folderName: string; onRenameFolder: (name: string) => Promise<void>; initialNote: string; isLive: boolean; onSaveNote: (note: string) => Promise<void> };
 type SaveState = "idle" | "saving" | "saved" | "error";
-// The game loads only when its window opens, so the desktop does not carry its code.
+// Load each game only when its own window opens.
 const Game = dynamic(() => import("@/game/client/Game"), { ssr: false, loading: () => <div className="window-body">Loading the game…</div> });
-type ContentProps = { files: Record<string, string>; onSaveFile: (name: string, content: string) => Promise<void>; folderName: string; win: Win; folder: "Home" | "Projects"; setFolder: (folder: "Home" | "Projects") => void; open: (kind: Win["kind"], file?: string) => void; note: string; setNote: (note: string) => void; save: () => Promise<void>; saveState: SaveState; saveError: string; isLive: boolean; fileText: (file: string) => string };
+const Slipway = dynamic(() => import("@/game/slipway/Slipway"), { ssr: false, loading: () => <div className="window-body">Loading Slipway…</div> });
+type ContentProps = {
+  active: boolean;
+  files: Record<string, string>;
+  onSaveFile: Props["onSaveFile"];
+  folderName: string;
+  win: Win;
+  folder: "Home" | "Projects";
+  setFolder: (folder: "Home" | "Projects") => void;
+  open: (kind: Win["kind"], file?: string) => void;
+  note: string;
+  setNote: (note: string) => void;
+  save: () => Promise<void>;
+  saveState: SaveState;
+  saveError: string;
+  isLive: boolean;
+  fileText: (file: string) => string;
+};
 
 const docs: Record<string, string> = {
   "start-here.txt": "I'm Jani.\n\nI'm a software engineer. I build web and mobile products for startups and clients.",
@@ -88,7 +105,19 @@ export default function Desktop({ files, onSaveFile, folderName, onRenameFolder,
   const refocus = (id?: string) => { if (document.activeElement?.closest(".app-window")) ((id && taskRefs.current.get(id)) || document.querySelector<HTMLElement>(".desktop-icon"))?.focus(); };
   const open = (kind: Win["kind"], file?: string) => {
     const id = kind === "editor" ? `editor:${file}` : kind;
-    setWindows(ws => { const found = ws.find(w => w.id === id); if (found) return ws.map(w => w.id === id ? { ...w, minimized: false } : w); const step = kind === "game" ? 0 : (ws.length % 6) * 24; return [...ws, { id, kind, file, title: kind === "editor" ? `${file} — Text editor` : kind === "files" ? "Files — File manager" : kind === "game" ? "Paper Arena — Game" : "Web search — Browser", x: (kind === "editor" ? 160 : kind === "game" ? 120 : 230) + step, y: (kind === "editor" ? 58 : kind === "game" ? 28 : 88) + step }]; }); raise(id);
+    setWindows(ws => {
+      if (ws.some(w => w.id === id)) return ws.map(w => w.id === id ? { ...w, minimized: false } : w);
+      const game = kind === "game" || kind === "slipway";
+      const step = game ? 0 : (ws.length % 6) * 24;
+      const title = {
+        editor: `${file} — Text editor`, files: "Files — File manager", game: "Paper Arena — Game",
+        slipway: "Slipway — Game", browser: "Web search — Browser",
+      }[kind];
+      const x = (kind === "editor" ? 160 : game ? 120 : 230) + step;
+      const y = (kind === "editor" ? 58 : game ? 28 : 88) + step;
+      return [...ws, { id, kind, file, title, x, y }];
+    });
+    raise(id);
   };
   const close = (id: string) => {
     setWindows(ws => ws.filter(w => w.id !== id));
@@ -109,7 +138,14 @@ export default function Desktop({ files, onSaveFile, folderName, onRenameFolder,
     }
   };
   const toggleMax = (id: string) => setWindows(ws => ws.map(w => w.id === id ? { ...w, maximized: !w.maximized } : w));
-  useEffect(() => { const key = (e: KeyboardEvent) => { if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return; if (e.key === "Escape" && active) close(active); }; document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key); });
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+      if (e.key === "Escape" && active && active !== "slipway") close(active);
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  });
   const save = async () => { const snapshot = note; setSaveState("saving"); setSaveError(""); try { await onSaveNote(snapshot); setSaveState("saved"); } catch (error) { const message = error instanceof Error ? error.message : "Unable to save this note."; setSaveError(message); setSaveState("error"); } };
   const fileText = (file: string) => docs[file] ?? "";
 
@@ -123,6 +159,7 @@ export default function Desktop({ files, onSaveFile, folderName, onRenameFolder,
         { id: "projects", label: folderName, Icon: Folder, launch: () => { setFolder("Projects"); open("files"); } },
         { id: "browser", label: "Web search", Icon: Globe, launch: () => open("browser") },
         { id: "game", label: "Paper Arena", Icon: Crosshair, launch: () => open("game") },
+        { id: "slipway", label: "Slipway", Icon: CarFront, launch: () => open("slipway") },
         ...Object.keys(files).map(file => ({ id: file, label: file, Icon: FileText, launch: () => open("editor", file) })),
       ].map(({ id, label, Icon, launch }) => <div key={id} className="desktop-item">
         <button className={`desktop-icon ${selected === id ? "selected" : ""}`} aria-label={label} title={label} aria-pressed={selected === id}
@@ -142,7 +179,15 @@ export default function Desktop({ files, onSaveFile, folderName, onRenameFolder,
       if (e.key === "Escape") { e.stopPropagation(); setMenu(null); menuOpener.current?.focus(); }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const items = [...e.currentTarget.querySelectorAll("button")]; items[(items.indexOf(document.activeElement as HTMLButtonElement) + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
     }}>
-      {menu.target && <button role="menuitem" autoFocus onClick={() => { const target = menu.target; setMenu(null); if (target === "projects") { setFolder("Projects"); open("files"); } else if (target === "browser") open("browser"); else if (target === "game") open("game"); else open("editor", target); }}>Open</button>}
+      {menu.target && <button role="menuitem" autoFocus onClick={() => {
+        const target = menu.target;
+        setMenu(null);
+        if (target === "projects") {
+          setFolder("Projects");
+          open("files");
+        } else if (target === "browser" || target === "game" || target === "slipway") open(target);
+        else open("editor", target);
+      }}>Open</button>}
       {menu.target === "projects" && <button role="menuitem" onClick={beginRename}>Rename <span>F2</span></button>}
       <button role="menuitem" autoFocus={!menu.target} onClick={() => { setMenu(null); setNewName("Untitled.txt"); setCreateError(""); setCreating(true); }}>New text file</button>
       <button role="menuitem" onClick={() => { setMenu(null); setFolder("Home"); open("files"); }}>Open file manager</button>
@@ -160,7 +205,13 @@ export default function Desktop({ files, onSaveFile, folderName, onRenameFolder,
     </form></div>}
 
     <AnimatePresence>
-    {windows.map(w => <AppWindow taskRefs={taskRefs} key={w.id} win={w} z={10 + focusOrder.indexOf(w.id)} onFocus={() => raise(w.id)} onClose={() => close(w.id)} onMin={() => minimize(w.id)} onMax={() => toggleMax(w.id)}><WindowContent files={files} onSaveFile={onSaveFile} folderName={folderName} win={w} folder={folder} setFolder={setFolder} open={open} note={note} setNote={value => { setNote(value); setSaveState("idle"); setSaveError(""); }} save={save} saveState={saveState} saveError={saveError} isLive={isLive} fileText={fileText} /></AppWindow>)}
+    {windows.map(w => <AppWindow taskRefs={taskRefs} key={w.id} win={w} z={10 + focusOrder.indexOf(w.id)}
+      onFocus={() => raise(w.id)} onClose={() => close(w.id)} onMin={() => minimize(w.id)} onMax={() => toggleMax(w.id)}>
+      <WindowContent active={active === w.id && !w.minimized && !creating && !menu && !renaming}
+        files={files} onSaveFile={onSaveFile} folderName={folderName} win={w} folder={folder} setFolder={setFolder} open={open}
+        note={note} setNote={value => { setNote(value); setSaveState("idle"); setSaveError(""); }}
+        save={save} saveState={saveState} saveError={saveError} isLive={isLive} fileText={fileText} />
+    </AppWindow>)}
     </AnimatePresence>
     <motion.footer className="panel" initial={{ y: reduced ? 0 : 14, opacity: reduced ? 1 : 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: reduced ? 0 : 0.25 }}>
       <span className="panel-brand">JANI//OS</span>
@@ -169,6 +220,7 @@ export default function Desktop({ files, onSaveFile, folderName, onRenameFolder,
         <button onClick={() => open("browser")} title="Open Web search" aria-label="Open Web search"><Globe size={18} aria-hidden="true" /></button>
         <button onClick={() => open("editor", "notes.txt")} title="Open Notes" aria-label="Open Notes"><NotebookPen size={18} aria-hidden="true" /></button>
         <button onClick={() => open("game")} title="Open Paper Arena" aria-label="Open Paper Arena"><Crosshair size={18} aria-hidden="true" /></button>
+        <button onClick={() => open("slipway")} title="Open Slipway" aria-label="Open Slipway"><CarFront size={18} aria-hidden="true" /></button>
       </nav>
       <nav className="panel-tasks" aria-label="Open windows">
         {windows.map(w => <motion.button key={w.id}
@@ -180,14 +232,28 @@ export default function Desktop({ files, onSaveFile, folderName, onRenameFolder,
           aria-pressed={active === w.id && !w.minimized}
           title={`${w.title}${w.minimized ? " (minimized)" : ""}`}
           onClick={() => activateTask(w)}>
-          <span className="task-icon" aria-hidden="true">{w.kind === "files" ? <Folder size={16} /> : w.kind === "browser" ? <Globe size={16} /> : w.kind === "game" ? <Crosshair size={16} /> : w.file === "notes.txt" ? <NotebookPen size={16} /> : <FileText size={16} />}</span>
-          <span className="task-label">{w.file || (w.kind === "files" ? "Files" : w.kind === "game" ? "Paper Arena" : "Web search")}</span>
+          <TaskLabel win={w} />
         </motion.button>)}
       </nav>
       {isLive && <span className="panel-status">TEMPORARY SESSION</span>}
       <Clock />
     </motion.footer>
   </motion.main>;
+}
+
+function TaskLabel({ win }: { win: Win }) {
+  const items = {
+    files: [Folder, "Files"],
+    browser: [Globe, "Web search"],
+    slipway: [CarFront, "Slipway"],
+    game: [Crosshair, "Paper Arena"],
+    editor: [win.file === "notes.txt" ? NotebookPen : FileText, win.file],
+  } as const;
+  const [Icon, name] = items[win.kind];
+  return <>
+    <span className="task-icon" aria-hidden="true"><Icon size={16} /></span>
+    <span className="task-label">{name}</span>
+  </>;
 }
 
 // The time and the date at the right end of the taskbar, in the visitor's own format.
@@ -201,9 +267,13 @@ function Clock() {
   return <time className="panel-clock" dateTime={now.toISOString()}><strong>{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</strong>{now.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</time>;
 }
 
-function WindowContent({ files, onSaveFile, folderName, win, folder, setFolder, open, note, setNote, save, saveState, saveError, isLive, fileText }: ContentProps) {
+function WindowContent({
+  active, files, onSaveFile, folderName, win, folder, setFolder, open,
+  note, setNote, save, saveState, saveError, isLive, fileText,
+}: ContentProps) {
   if (win.file && Object.hasOwn(files, win.file)) return <SavedFileEditor name={win.file} initialText={files[win.file]} onSave={onSaveFile} isLive={isLive} />;
   if (win.file === "start-here.txt") return <div className="window-body"><h1>I&apos;m <span>Jani.</span></h1><p>I&apos;m a software engineer. I build web and mobile products for startups and clients.</p><div className="welcome-actions"><button className="btn primary" onClick={() => open("game")}>Play Paper Arena</button><button className="btn" onClick={() => open("editor", "experience.txt")}>Experience</button><button className="btn" onClick={() => { setFolder("Projects"); open("files"); }}>Projects</button><button className="btn" onClick={() => open("editor", "contact.txt")}>Contact</button></div><div className="rule" /><p className="welcome-hint">This site works like a desktop. Click an icon to open it. Paper Arena is a multiplayer pistol game that runs in a window here.</p></div>;
+  if (win.kind === "slipway") return <Slipway active={active} />;
   if (win.kind === "game") return <Game />;
   if (win.kind === "browser") return <div className="window-body"><form className="browser-form" onSubmit={e => { e.preventDefault(); const q = (e.currentTarget.elements.namedItem("q") as HTMLInputElement).value.trim(); if (q) window.open(`https://duckduckgo.com/?q=${encodeURIComponent(q)}`, "_blank", "noopener"); }}><input name="q" aria-label="Search the web" placeholder="Search the web…" /><button>Search</button></form><div className="browser-hint">Search opens a real browser tab.</div><div className="bookmarks"><a className="bookmark" href="https://www.kishcoach.com/" target="_blank" rel="noopener"><strong>KishCoach</strong><small>Coaching marketplace · opens externally</small></a><a className="bookmark" href="https://apps.apple.com/us/app/frenzz/id6762831131" target="_blank" rel="noopener"><strong>Frenzz</strong><small>iOS app on the App Store · opens externally</small></a><a className="bookmark" href="https://github.com/Prezcot" target="_blank" rel="noopener"><strong>GitHub</strong><small>github.com/Prezcot · opens externally</small></a><a className="bookmark" href="https://www.linkedin.com/in/janindu-mapa" target="_blank" rel="noopener"><strong>LinkedIn</strong><small>linkedin.com/in/janindu-mapa · opens externally</small></a></div></div>;
   if (win.kind === "files") return <div className="file-layout"><nav className="file-tree"><button className={folder === "Home" ? "active" : ""} onClick={() => setFolder("Home")}>Home</button><button className={folder === "Projects" ? "active" : ""} onClick={() => setFolder("Projects")}>{folderName}</button></nav><div className="file-content"><h3>{folder === "Projects" ? folderName : folder}</h3><p>{folder === "Projects" ? "Things I have built. Click a file to read about it." : "Files on this desk. Click a file to open it."}</p><div className="file-list">{(folder === "Home" ? ["start-here.txt", "experience.txt", "skills.txt", "contact.txt", "notes.txt", ...Object.keys(files)] : projectFiles).map(f => <button key={f} onClick={() => open("editor", f)}><FileText size={16} aria-hidden="true" />{f}</button>)}</div></div></div>;

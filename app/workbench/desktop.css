@@ -467,6 +467,15 @@
 .wb-root .icon-label { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
 .wb-root .desktop-icon { overflow-wrap:anywhere; }
 
+/* Keep the seventh shortcut reachable next to the welcome window on short displays. */
+@media (min-width:681px) and (max-height:772px) {
+  .wb-root .desktop-icons { gap:6px 16px; }
+  .wb-root .desktop-icon { padding-block:3px; }
+}
+@media (max-width:680px) and (min-height:540px) {
+  .wb-root .app-window.welcome-note:not(.maximized) { top:196px!important; }
+}
+
 /* Game window: wide by default, and the game fills whatever height the window has. */
 .wb-root .app-window.game-window { display:flex; flex-direction:column; width:min(960px,calc(100% - 140px)); }
 @media(max-width:680px) { .wb-root .app-window.game-window:not(.maximized) { width:calc(100% - 16px); } }

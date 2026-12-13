@@ -77,3 +77,20 @@ export function alpha(hex: string, opacity: number) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return `rgba(${r},${g},${b},${opacity})`;
 }
+
+/** Materials and light for Slipway, separate from the Workbench and Arena. */
+export const coast = {
+  paint: ["#ed3e29", "#ffb91e", "#dbe1f4"],
+  lens: "#671a24", reflector: "#e9341f", chrome: "#8e8991", highlight: "#ffdfad",
+  tire: "#191822", trim: "#292431", silver: "#d5d5cf", glass: "#24273b", rubber: "#39333c",
+  spark: "#ff761b", brake: "#ff3023", tail: "#c63529", amber: "#ffad4a", lamp: "#fff2b6", plate: "#ffebc8",
+  road: ["#797173", "#66696a", "#383753"], stone: ["#836755", "#957b68", "#555367"],
+  haze: ["#ffd6ad", "#ffe3b6", "#67659a"], sun: ["#ffdb9c", "#ffeba8", "#b0b7ff"],
+  fill: ["#ffefea", "#f5fbff", "#b5b6ff"], bounce: ["#be9793", "#c2bb98", "#81619a"],
+  cliff: ["#b68a60", "#a59877", "#484867"], grass: ["#b2a84a", "#8aad56", "#343950"],
+  chalk: "#fff4d7", stripe: "#ffce7e", grain: "#302b3b", rail: "#c8c2b8", post: "#72676a",
+  beam: "#303456", bridge: "#44456b", light: "#ffbc79", city: "#373955", red: "#d64732",
+  leaves: ["#304e37", "#5c732f", "#849333", "#9c9c42"], pine: ["#205449", "#36725a", "#579365"],
+  bark: "#67483b", wildflower: ["#ffe766", "#f9edd1", "#ffbc51"], meadow: "#90953a",
+  nightRail: "#747088", soot: "#171321", smoke: "#fff0d5", mist: "#afb2d9",
+};
